@@ -83,6 +83,11 @@ def _interpreterEnvironment() -> dict[str, str] | None:
 class HostController[HostPipeEnd](Protocol):
 	"""Starts a host, watches it, and stops it."""
 
+	@property
+	def name(self) -> str:
+		"""A stable name identifying the hosted workload, such as an add-on ID."""
+		...
+
 	def start(self) -> Stream:
 		"""Start the host and return core's end of the control connection.
 
@@ -140,18 +145,23 @@ class SubprocessHostController:
 	which requires NVDA to be running from source.
 	"""
 
-	def __init__(self, command: Sequence[str] | None = None) -> None:
+	def __init__(self, name: str, command: Sequence[str] | None = None) -> None:
 		"""Initializer.
 
 		:param command: The command line that launches the host.
 			Since hosts currently run on the interpreter, this should be built with :func:`interpreterCommand`.
 			Defaults to running the host entry point module.
 		"""
+		self._name = name
 		self._command: list[str] = (
 			list(command) if command is not None else interpreterCommand("-m", _HOST_ENTRYPOINT_MODULE)
 		)
 		self._process: subprocess.Popen | None = None
 		self._stderrThread: threading.Thread | None = None
+
+	@property
+	def name(self) -> str:
+		return self._name
 
 	def start(self) -> Stream:
 		"""Launch the host process and return core's end of the control connection.
@@ -162,7 +172,7 @@ class SubprocessHostController:
 			raise RuntimeError("Host has already been started")
 		if not NVDAState.isRunningAsSource():
 			raise RuntimeError("The ART host can only be launched on the interpreter path")
-		log.debug(f"Launching ART host: {subprocess.list2cmdline(self._command)}")
+		log.debug(f"Launching ART host {self._name}: {subprocess.list2cmdline(self._command)}")
 		self._process = subprocess.Popen(
 			self._command,
 			stdin=subprocess.PIPE,
@@ -189,19 +199,19 @@ class SubprocessHostController:
 		assert self._process is not None
 		self._stderrThread = threading.Thread(
 			target=self._drainStderr,
-			args=(self._process.stderr,),
-			name="ART host stderr drain",
+			args=(self._name, self._process.stderr),
+			name=f"ART host stderr drain [{self._name}]",
 			daemon=True,
 		)
 		self._stderrThread.start()
 
 	@staticmethod
-	def _drainStderr(stderr: io.BufferedReader) -> None:
+	def _drainStderr(name: str, stderr: io.BufferedReader) -> None:
 		try:
 			for line in stderr:
 				text = line.decode("utf-8", errors="replace").rstrip()
 				if text:
-					log.warning(f"ART host: {text}")
+					log.warning(f"ART host [{name}]: {text}")
 		finally:
 			# We must close our end of the pipe, as an open but undrained pipe will hang the host if it fills the buffer.
 			# After this, the host attempting to write to the pipe will fail, but not block.

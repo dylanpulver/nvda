@@ -201,7 +201,7 @@ class WasapiPlayer {
 
 	// Convert frames into ms.
 	UINT64 framesToMs(UINT32 frames) {
-		return frames * 1000 / format.nSamplesPerSec;
+		return UINT64{frames} * 1000 / format.nSamplesPerSec;
 	}
 
 	// Get the current playback position in ms.
